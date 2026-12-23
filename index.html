@@ -34,32 +34,29 @@ function ui(){
  [...$('slots').children].forEach((b,i)=>b.className=i+1==S.slot?'on':'');
  const h=hits();$('stat').textContent=`Slot ${S.slot}: ${h.filter(t=>t.won).length} wins in last ${h.length} marked tries. ${trusted()?'Cue is validated.':'Still testing, not validated.'} Lead ${S.lead.toFixed(2)} s. ${S.trials.length} tries saved.`}
 for(const n of [1,2,3,4,5,6]){const b=document.createElement('button');b.textContent=`${n} ${side(n).toLowerCase()}`;b.onclick=()=>{S.slot=n;armed=null;save();ui();chosen=1;if(!v.srcObject&&!v.src)$('cam').onclick();$('arm').onclick()};$('slots').append(b)}
-function start(){v.play();auto=1;found=[];S.notch=[];$('msg').textContent='Looking for the six slots. Hold still with the whole track in view.';if(!looping){looping=1;requestAnimationFrame(tick)}}
+function start(){v.play();lock2=null;S.notch=[];$('msg').textContent='Looking for the six slots. Hold still with the whole track in view.';if(!looping){looping=1;requestAnimationFrame(tick)}}
 $('cam').onclick=async()=>{try{v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280}}});start()}catch(e){$('msg').textContent='Camera blocked ('+e.name+'). Open this page over HTTPS in Safari and allow the camera.'}};
 $('file').onchange=e=>{v.srcObject=null;v.src=URL.createObjectURL(e.target.files[0]);start()};
-$('cal').onclick=()=>{auto=1;found=[];S.notch=[];armed=null;$('msg').textContent='Looking for the six slots. Hold still.'};
+$('cal').onclick=()=>{lock2=null;S.notch=[];armed=null;$('msg').textContent='Looking for the six slots. Hold still.'};
 ov.onclick=e=>{if(!cal||!v.videoWidth)return;const r=ov.getBoundingClientRect();
  pts.push({x:(e.clientX-r.left)*v.videoWidth/r.width,y:(e.clientY-r.top)*v.videoHeight/r.height});
  if(pts.length<6)$('msg').textContent=`Now tap number ${pts.length+1}.`;else{S.notch=pts;cal=0;save();$('msg').textContent='Calibrated. Check that a yellow ring follows the square.'}};
-function detect(d,W,H){
- const xs=[];for(let y=0;y<H;y+=2)for(let x=W*.3|0;x<W*.7;x+=2){const i=(y*W+x)*4,r=d[i],g=d[i+1],b=d[i+2];if(g>100&&g<215&&g-b>-8&&r>b*.4)xs.push(x)}
- if(xs.length<30)return null;xs.sort((a,b)=>a-b);const cx=xs[xs.length>>1];
- const led=(x,y)=>{const i=(y*W+x)*4;return d[i+1]>190&&d[i+2]>190&&d[i+1]-d[i]>50};
- const runs=dir=>{const dist=[];for(let y=0;y<H;y++){let f=0;for(let k=W*.02|0;k<W*.12;k++)if(led(cx+dir*k,y)){f=k;break}dist.push(f)}
-  const q=dist.filter(k=>k).sort((a,b)=>a-b);if(!q.length)return[];const th=(q[q.length*.25|0]+q[q.length*.9|0])/2,out=[];let st=-1;
-  dist.forEach((k,y)=>{if(k>th){if(st<0)st=y}else if(st>=0){if(y-st>H*.025&&y-st<H*.08)out.push((st+y)/2);st=-1}});return out};
- const L=runs(-1),R=runs(1);let best=null;
- for(const a of L)for(const b of R){const h=b-a;if(h<H*.03||h>H*.09)continue;const ys=[];let n=0,err=0;
-  for(let i=0;i<6;i++){const e=a+h*i,m=(i%2?R:L).find(y=>Math.abs(y-e)<h*.25);if(m!=null){n++;err+=Math.abs(m-e)}ys.push(m??e)}
-  if(n>4&&(!best||n>best.n||n==best.n&&err<best.err))best={n,err,ys}}
- return best&&best.ys.map((y,i)=>({x:cx+(i%2?1:-1)*W*.075,y}))}
-let found=[],lastScan=0;
-function scan(t){if(t-lastScan<.3)return;lastScan=t;const k=Math.min(1,720/v.videoWidth);w.width=v.videoWidth*k|0;w.height=v.videoHeight*k|0;
- c.drawImage(v,0,0,w.width,w.height);const n=detect(c.getImageData(0,0,w.width,w.height).data,w.width,w.height);if(!n)return;
- found.push(n.map(p=>({x:p.x/k,y:p.y/k})));if(found.length<5)return;
- const mid=a=>a.sort((x,y)=>x-y)[2];S.notch=n.map((_,i)=>({x:mid(found.map(f=>f[i].x)),y:mid(found.map(f=>f[i].y))}));
- found=[];auto=0;save();$('msg').textContent='Found all six slots. Check the lines sit on the numbers.';say('Slots found. Choose your prize.')}
-let auto=1,chosen=0,done=0;
+function fit(d,W,H,p){
+ const M=new Uint8Array(W*H);for(let i=0;i<W*H;i++){const r=d[i*4],g=d[i*4+1],b=d[i*4+2];if(g>190&&b>190&&g-r>50)M[i]=M[i-1]=M[i+1]=M[i-2]=M[i+2]=1}
+ const P=[];for(const s of[0,1]){const sg=s?1:-1;for(let n=0;n<6;n++){const at=n%2==s;for(let q=-.3;q<=.31;q+=.15)P.push([sg*(at?.8:.58),n+q,sg*(at?.58:.8)])}}
+ let best={s:0};const test=(cx,y0,h,m)=>{let t=0;for(const[px,py,nx]of P){const y=y0+py*h|0;if(y<0||y>=H)continue;const k=m*(py-2.5)*h;t+=(M[y*W+(cx+px*h+k|0)]|0)-(M[y*W+(cx+nx*h+k|0)]|0)}if(t/P.length>best.s)best={s:t/P.length,cx,y0,h,m}};
+ const R=(a,b,n)=>{const o=[];for(let x=a;x<=b;x+=n)o.push(x);return o};
+ const near=(q,dh,dx,dy,st)=>{for(const h of R(q.h-dh,q.h+dh,1))for(const m of[q.m-.03,q.m,q.m+.03])for(const cx of R(q.cx-dx,q.cx+dx,st))for(const y0 of R(q.y0-dy,q.y0+dy,st))test(cx,y0,h,m)};
+ if(p){near(p,1,10,14,2);return best}
+ for(const h of R(H*.04,H*.095,2))for(const m of R(-.09,.09,.03))for(const cx of R(W*.36,W*.66,4))for(const y0 of R(H*.08,H-h*5.6,4))test(cx,y0,h,m);
+ if(best.s)near(best,1,3,3,1);return best}
+let lock2=null,miss=0,lastScan=0;
+function scan(t){if(t-lastScan<(lock2?.15:1))return;lastScan=t;const k=Math.min(1,480/v.videoWidth);w.width=v.videoWidth*k|0;w.height=v.videoHeight*k|0;
+ c.drawImage(v,0,0,w.width,w.height);const r=fit(c.getImageData(0,0,w.width,w.height).data,w.width,w.height,lock2);
+ if(r.s<.55){if(++miss>6){lock2=null;S.notch=[];$('msg').textContent='Looking for the six slots.'}return}
+ if(!lock2)$('msg').textContent='Found all six slots.';lock2=r;miss=0;
+ S.notch=[0,1,2,3,4,5].map(n=>({x:(r.cx+(n%2?.7:-.7)*r.h+r.m*(n-2.5)*r.h)/k,y:(r.y0+n*r.h)/k}))}
+let chosen=0,done=0;
 function corridor(){const n=S.notch,a=(n[0].x+n[2].x+n[4].x)/3,b=(n[1].x+n[3].x+n[5].x)/3,gap=(n[5].y-n[0].y)/5;
  return{x:(a+b)/2,half:Math.abs(b-a)*.3,top:n[0].y-gap*1.5,bot:n[5].y+gap*1.5}}
 function find(){const k=corridor(),x=Math.max(0,k.x-k.half),y=Math.max(0,k.top),W=Math.min(v.videoWidth-x,k.half*2),H=Math.min(v.videoHeight-y,k.bot-y);
@@ -68,17 +65,17 @@ function find(){const k=corridor(),x=Math.max(0,k.x-k.half),y=Math.max(0,k.top),
  for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2];if(g>100&&g<215&&g-b>-8&&r>b*.4){const p=i/4;sx+=p%w.width;sy+=p/w.width|0;n++}}
  return n>25?{x:x+sx/n*W/w.width,y:y+sy/n*H/w.height}:null}
 let hist=[];
-function speed(){if(hist.length<5)return 0;const mt=hist.reduce((s,p)=>s+p.t,0)/hist.length,my=hist.reduce((s,p)=>s+p.y,0)/hist.length;
+function speed(){if(hist.length<3)return 0;const mt=hist.reduce((s,p)=>s+p.t,0)/hist.length,my=hist.reduce((s,p)=>s+p.y,0)/hist.length;
  let a=0,b=0;for(const p of hist){a+=(p.t-mt)*(p.y-my);b+=(p.t-mt)**2}return b?a/b:0}
 function cue(t,go){$('cue').textContent=t;$('cue').className=go?'go':''}
 function tick(){requestAnimationFrame(tick);if(!v.videoWidth)return;
  if(ov.width!=v.videoWidth){ov.width=v.videoWidth;ov.height=v.videoHeight}
  o.clearRect(0,0,ov.width,ov.height);o.lineWidth=4;o.font='bold 28px sans-serif';
  (cal?pts:S.notch).forEach((p,i)=>{o.fillStyle=i+1==S.slot?'#4ade80':'#6ee7f2';o.fillRect(p.x-12,p.y-2,24,4);o.fillText(i+1,p.x-8,p.y-8)});
- const t=performance.now()/1000;if(auto&&!cal){scan(t);return}
+ const t=performance.now()/1000;scan(t);
  if(cal||S.notch.length<6)return;box=find();
  if(!box){hist=[];if(armed&&!armed.fired)cue('Square lost');return}
- hist=hist.filter(p=>t-p.t<.4);hist.push({t,y:box.y});
+ hist=hist.filter(p=>t-p.t<.6);hist.push({t,y:box.y-S.notch[0].y});
  o.strokeStyle='#fde047';o.beginPath();o.arc(box.x,box.y,30,0,7);o.stroke();
  const ty=S.notch[S.slot-1].y,vy=speed(),dir=side(S.slot),left=Math.abs(vy)>15?(ty-box.y)/vy-S.lead:null;
  o.fillStyle='#4ade80';o.fillRect(0,ty-2,ov.width,4);
@@ -96,7 +93,7 @@ function tick(){requestAnimationFrame(tick);if(!v.videoWidth)return;
   armed.fired=t;armed.vy=vy;armed.pressY=box.y;beep(1300,.25);navigator.vibrate?.(200);
   cue(`${trusted()?'':'Test: '}${dir} now`,1)
  }else{
-  armed.still=armed.still||[];armed.still.push({t,y:box.y});armed.still=armed.still.filter(p=>t-p.t<.8);
+  armed.still=armed.still||[];armed.still.push({t,y:box.y-S.notch[0].y});armed.still=armed.still.filter(p=>t-p.t<.8);
   const ys=armed.still.map(p=>p.y),stop=t-armed.fired>1.2&&Math.max(...ys)-Math.min(...ys)<4;
   if(stop){
    const late=(box.y-ty)/armed.vy,used=S.lead;
