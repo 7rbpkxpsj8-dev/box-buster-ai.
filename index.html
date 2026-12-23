@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#101827">
+<title>Box Buster AI</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#101827;color:#f8fafc}
+*{box-sizing:border-box}body{margin:0;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom);max-width:760px;margin-inline:auto}
+header{display:flex;justify-content:space-between;align-items:center;padding:16px 2px}
+h1{font-size:22px;margin:0}small,.muted{color:#a8b3c7}.pill{font-size:12px;border:1px solid #334155;border-radius:99px;padding:6px 10px}
+.panel{background:#1b2638;border:1px solid #334155;border-radius:16px;padding:14px;margin:12px 0}
+button,select,input{font:inherit}button{border:0;border-radius:12px;padding:12px 14px;background:#2563eb;color:white;font-weight:700}
+button.secondary{background:#334155}button.warn{background:#a16207}button:disabled{opacity:.45}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+#view{position:relative;background:#020617;border-radius:12px;overflow:hidden;min-height:220px}
+video{display:block;width:100%;max-height:52vh;object-fit:contain}
+canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+label{display:block;font-size:14px;margin:10px 0 6px}.hint{font-size:13px;line-height:1.45;color:#cbd5e1}
+input[type=number],select{width:100%;background:#0f172a;color:white;border:1px solid #475569;border-radius:10px;padding:10px}
+#alert{font-size:24px;font-weight:900;text-align:center;padding:18px;border-radius:12px;background:#263449}
+#alert.hot{background:#14532d;color:#bbf7d0;animation:pulse .5s infinite alternate}
+@keyframes pulse{to{filter:brightness(1.5)}}
+.status{font-size:13px;color:#a8b3c7;margin-top:8px}
+</style>
+</head>
+<body>
+<header><h1>BOX BUSTER AI</h1><span class="pill" id="state">CAMERA OFF</span></header>
+<section class="panel">
+  <div id="view"><video id="video" autoplay playsinline muted></video><canvas id="overlay"></canvas></div>
+  <div class="row" style="margin-top:10px">
+    <button id="cameraBtn">Start camera</button><button class="secondary" id="stopBtn" disabled>Stop</button>
+  </div>
+  <p class="hint">Use the iPhone rear camera, point it straight at the machine through the glass, and keep the phone steady. Allow camera access.</p>
+</section>
+<section class="panel">
+  <b>1 · Choose the target</b>
+  <div class="row">
+    <div><label for="side">Side</label><select id="side"><option value="left">Left</option><option value="right" selected>Right</option></select></div>
+    <div><label for="slot">Slot</label><select id="slot"><option>1</option><option>2</option><option>3</option></select></div>
+  </div>
+  <label for="lead">Alert lead time (seconds)</label><input id="lead" type="number" min="0" max="3" step=".1" value="0.5">
+  <p class="hint">Tap “Set target”, then tap the centre of the prize notch in the camera image. This is a visual reference only; the real press timing must be calibrated on your machine.</p>
+  <button class="secondary" id="targetBtn" disabled>Set target position</button>
+  <div class="status" id="targetStatus">Target not set.</div>
+</section>
+<section class="panel">
+  <b>2 · Track the moving box</b>
+  <p class="hint">Tap “Select moving box”, then tap the centre of the moving square in the video. The app tracks a small image patch around it and estimates its direction and speed.</p>
+  <button class="secondary" id="trackBtn" disabled>Select moving box</button>
+  <div class="status" id="trackStatus">No object selected.</div>
+</section>
+<section class="panel">
+  <b>3 · Live cue</b>
+  <div id="alert" aria-live="assertive">WAITING FOR CALIBRATION</div>
+  <div class="row" style="margin-top:10px">
+    <button id="runBtn" disabled>Start tracking</button><button class="warn" id="resetBtn">Reset</button>
+  </div>
+  <p class="hint" id="prediction">The app will estimate time to the selected image coordinate. It cannot yet know the machine’s button-to-lane mechanics.</p>
+  <div class="status" id="telemetry">Position: — · Speed: — · ETA: —</div>
+</section>
+<section class="panel">
+  <b>Important calibration note</b>
+  <p class="hint">This first version is a camera/tracking prototype, not a proven winning predictor. Box Buster machines may differ. Before relying on a cue, record several rounds and determine how a LEFT/RIGHT press at different moments changes the final parking position. Do not assume that simply reaching the slot’s screen coordinate is the correct press moment.</p>
+</section>
+<script>
+const video=document.querySelector('#video'), canvas=document.querySelector('#overlay'), ctx=canvas.getContext('2d',{willReadFrequently:true});
+const $=id=>document.getElementById(id);
+let stream=null, raf=0, selecting=null, target=null, tracker=null, running=false, lastCue=0, lastSample=null, samples=[];
+const state=t=>{$('state').textContent=t};
+function dims(){const r=video.getBoundingClientRect();const dpr=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(r.width*dpr);canvas.height=Math.round(r.height*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);return {w:r.width,h:r.height};}
+function videoPoint(e){const r=video.getBoundingClientRect();const sx=video.videoWidth/r.width, sy=video.videoHeight/r.height;return {x:(e.clientX-r.left)*sx,y:(e.clientY-r.top)*sy};}
+function draw(){
+ const r=video.getBoundingClientRect(); if(!r.width)return; const dpr=Math.min(devicePixelRatio||1,2);
+ if(canvas.width!==Math.round(r.width*dpr)||canvas.height!==Math.round(r.height*dpr))dims();
+ ctx.clearRect(0,0,r.width,r.height);
+ const sx=r.width/video.videoWidth, sy=r.height/video.videoHeight;
+ function mark(p,color,label){if(!p)return;ctx.strokeStyle=color;ctx.lineWidth=3;ctx.beginPath();ctx.arc(p.x*sx,p.y*sy,12,0,Math.PI*2);ctx.stroke();ctx.fillStyle=color;ctx.font='bold 13px sans-serif';ctx.fillText(label,p.x*sx+14,p.y*sy-12);}
+ mark(target,'#22c55e','TARGET'); if(tracker)mark({x:tracker.x,y:tracker.y},'#facc15','BOX');
+}
+async function startCamera(){
+ try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});video.srcObject=stream;await video.play();state('CAMERA READY');$('cameraBtn').disabled=true;$('stopBtn').disabled=false;$('targetBtn').disabled=false;$('trackBtn').disabled=false;$('runBtn').disabled=false;dims();draw();}
+ catch(e){alert('Could not open camera: '+e.message+'. Use Safari over HTTPS and allow camera access.');}
+}
+function stopCamera(){cancelAnimationFrame(raf);running=false;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;state('CAMERA OFF');$('cameraBtn').disabled=false;$('stopBtn').disabled=true;$('targetBtn').disabled=true;$('trackBtn').disabled=true;$('runBtn').disabled=true;}
+$('cameraBtn').onclick=startCamera;$('stopBtn').onclick=stopCamera;
+$('targetBtn').onclick=()=>{selecting='target';$('targetStatus').textContent='Tap the centre of the selected prize notch in the video.'};
+$('trackBtn').onclick=()=>{selecting='track';$('trackStatus').textContent='Tap the centre of the moving square in the video.'};
+video.addEventListener('click',e=>{
+ if(!selecting||!video.videoWidth)return;const p=videoPoint(e); 
+ if(selecting==='target'){target=p;$('targetStatus').textContent=`Target image point set: (${Math.round(p.x)}, ${Math.round(p.y)}).`; }
+ if(selecting==='track'){
+   const size=22, x=Math.max(0,Math.min(video.videoWidth-size,p.x-size/2)), y=Math.max(0,Math.min(video.videoHeight-size,p.y-size/2));
+   const c=document.createElement('canvas');c.width=size;c.height=size;c.getContext('2d').drawImage(video,x,y,size,size,0,0,size,size);
+   tracker={x:x+size/2,y:y+size/2,patch:c,px:x,py:y,size, vx:0,vy:0};samples=[];$('trackStatus').textContent='Object selected. Start tracking while the box is moving.';
+ }
+ selecting=null;draw();
+});
+function patchScore(a,b){const A=a.getContext('2d').getImageData(0,0,a.width,a.height).data,B=b.getContext('2d').getImageData(0,0,b.width,b.height).data;let sum=0,n=0;for(let i=0;i<A.length;i+=16){sum+=Math.abs(A[i]-B[i])+Math.abs(A[i+1]-B[i+1])+Math.abs(A[i+2]-B[i+2]);n+=3;}return sum/n;}
+function findPatch(){
+ if(!tracker||video.readyState<2)return null;
+ const s=tracker.size, search=70, x0=Math.max(0,Math.round(tracker.px-search)), y0=Math.max(0,Math.round(tracker.py-search)), x1=Math.min(video.videoWidth-s,Math.round(tracker.px+search)), y1=Math.min(video.videoHeight-s,Math.round(tracker.py+search));
+ const tmp=document.createElement('canvas');tmp.width=s;tmp.height=s;let best=1e9,bx=tracker.px,by=tracker.py;
+ // Coarse-to-fine search limits CPU use on iPhone.
+ for(let step of [8,3,1]){let localBest=best, lx=bx,ly=by;for(let y=Math.max(y0,by-(step===8?search:12));y<=Math.min(y1,by+(step===8?search:12));y+=step){for(let x=Math.max(x0,bx-(step===8?search:12));x<=Math.min(x1,bx+(step===8?search:12));x+=step){tmp.getContext('2d').drawImage(video,x,y,s,s,0,0,s,s);const score=patchScore(tracker.patch,tmp);if(score<localBest){localBest=score;lx=x;ly=y;}}}best=localBest;bx=lx;by=ly;}
+ if(best>85)return null;return {x:bx+s/2,y:by+s/2,px:bx,py:by,score:best};
+}
+function speak(text){if('speechSynthesis'in window){speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.rate=1.15;speechSynthesis.speak(u);}if(navigator.vibrate)navigator.vibrate([120,70,120]);}
+function tick(){
+ if(!running)return;const now=performance.now(),p=findPatch();
+ if(p){const dt=lastSample?(now-lastSample.t)/1000:0;if(dt>0){tracker.vx=(p.x-tracker.x)/dt;tracker.vy=(p.y-tracker.y)/dt;}tracker.x=p.x;tracker.y=p.y;tracker.px=p.px;tracker.py=p.py;lastSample={t:now};samples.push({t:now,x:p.x,y:p.y});if(samples.length>8)samples.shift();}
+ draw();
+ if(p&&target&&samples.length>=3){
+   const axis=Math.abs(tracker.vx)>=Math.abs(tracker.vy)?'x':'y',v=axis==='x'?tracker.vx:tracker.vy,pos=axis==='x'?tracker.x:tracker.y,dest=axis==='x'?target.x:target.y;
+   const eta=(dest-pos)/v;const lead=Math.max(0,Math.min(3,Number($('lead').value)||0));
+   $('telemetry').textContent=`Position: ${Math.round(pos)} · ${axis}-speed: ${v.toFixed(1)} px/s · ETA: ${eta.toFixed(2)} s`;
+   $('prediction').textContent=eta>=0?`Estimated crossing of the selected image coordinate in ${eta.toFixed(2)} seconds. This is not yet a validated button cue.`:'The selected target is behind the current direction of travel; waiting for a direction change or reset.';
+   // Deliberately no automatic LEFT/RIGHT cue until machine-specific press mapping is calibrated.
+   if(eta>=0&&eta<=lead&&now-lastCue>3000){$('alert').textContent='TARGET APPROACHING — CALIBRATION NEEDED';$('alert').classList.add('hot');lastCue=now;speak('Target approaching. Calibration needed.');}
+   else if(eta<0||eta>lead){$('alert').textContent='TRACKING — NO PRESS CUE';$('alert').classList.remove('hot');}
+ }else if(!p){$('trackStatus').textContent='Tracking lost or low visual contrast. Re-select the square and improve lighting / camera stability.';}
+ raf=requestAnimationFrame(tick);
+}
+$('runBtn').onclick=()=>{if(!tracker||!target){alert('Set a target and select the moving box first.');return;}running=!running;if(running){$('runBtn').textContent='Pause tracking';$('alert').textContent='TRACKING';lastSample=null;raf=requestAnimationFrame(tick);}else{$('runBtn').textContent='Start tracking';cancelAnimationFrame(raf);}};
+$('resetBtn').onclick=()=>{running=false;cancelAnimationFrame(raf);tracker=null;target=null;lastSample=null;samples=[];$('runBtn').textContent='Start tracking';$('alert').textContent='WAITING FOR CALIBRATION';$('alert').classList.remove('hot');$('trackStatus').textContent='No object selected.';$('targetStatus').textContent='Target not set.';$('telemetry').textContent='Position: — · Speed: — · ETA: —';draw();};
+</script>
+</body></html>
