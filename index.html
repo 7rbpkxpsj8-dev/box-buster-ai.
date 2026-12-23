@@ -11,15 +11,15 @@ button,.file{font:700 16px -apple-system,sans-serif;background:var(--pn);color:v
 p{color:#a9c6cd;line-height:1.4}input[type=file]{display:none}
 </style></head><body>
 <h1>Box Buster AI</h1>
-<div class="g"><button id="cam">Start camera</button><button id="cal">Mark by hand</button><label class="file">Test a video<input type="file" id="file" accept="video/*"></label></div>
 <div id="view"><video id="v" playsinline muted loop></video><canvas id="ov"></canvas></div>
-<p id="msg">Put the phone on a stand, then start the camera. It finds the slots itself.</p>
+<p id="msg">Stand the phone facing the machine, then tap your prize number.</p>
 <p>Choose your slot (machine numbers: odd = left, even = right)</p>
 <div class="g" id="slots"></div>
 <div id="cue" aria-live="assertive">Not armed</div>
+<details><summary>Settings and records</summary><div class="g"><button id="cam">Start camera</button><button id="cal">Find slots again</button><label class="file">Test a video<input type="file" id="file" accept="video/*"></label></div>
 <div class="g"><button id="arm">Arm one round</button><button id="won">It won</button><button id="lost">It missed</button></div>
 <p id="stat"></p>
-<div class="g"><button id="early">Cue earlier</button><button id="late">Cue later</button><button id="csv">Export CSV</button><button id="json">Export JSON</button></div>
+<div class="g"><button id="early">Cue earlier</button><button id="late">Cue later</button><button id="csv">Export CSV</button><button id="json">Export JSON</button></div></details>
 <script>
 const $=i=>document.getElementById(i),v=$('v'),ov=$('ov'),o=ov.getContext('2d'),w=document.createElement('canvas'),c=w.getContext('2d',{willReadFrequently:true});
 let S={notch:[],lead:.35,slot:1,trials:[]};try{Object.assign(S,JSON.parse(localStorage.bb||'{}'))}catch(e){}
@@ -33,11 +33,11 @@ const trusted=()=>hits().length==5&&hits().filter(t=>t.won).length>=3;
 function ui(){
  [...$('slots').children].forEach((b,i)=>b.className=i+1==S.slot?'on':'');
  const h=hits();$('stat').textContent=`Slot ${S.slot}: ${h.filter(t=>t.won).length} wins in last ${h.length} marked tries. ${trusted()?'Cue is validated.':'Still testing, not validated.'} Lead ${S.lead.toFixed(2)} s. ${S.trials.length} tries saved.`}
-for(const n of [1,2,3,4,5,6]){const b=document.createElement('button');b.textContent=`${n} ${side(n).toLowerCase()}`;b.onclick=()=>{S.slot=n;armed=null;save();ui()};$('slots').append(b)}
+for(const n of [1,2,3,4,5,6]){const b=document.createElement('button');b.textContent=`${n} ${side(n).toLowerCase()}`;b.onclick=()=>{S.slot=n;armed=null;save();ui();chosen=1;if(!v.srcObject&&!v.src)$('cam').onclick();$('arm').onclick()};$('slots').append(b)}
 function start(){v.play();auto=1;found=[];S.notch=[];$('msg').textContent='Looking for the six slots. Hold still with the whole track in view.';if(!looping){looping=1;requestAnimationFrame(tick)}}
 $('cam').onclick=async()=>{try{v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280}}});start()}catch(e){$('msg').textContent='Camera blocked ('+e.name+'). Open this page over HTTPS in Safari and allow the camera.'}};
 $('file').onchange=e=>{v.srcObject=null;v.src=URL.createObjectURL(e.target.files[0]);start()};
-$('cal').onclick=()=>{auto=0;cal=1;pts=[];armed=null;$('msg').textContent='Tap the printed number 1 beside the track.'};
+$('cal').onclick=()=>{auto=1;found=[];S.notch=[];armed=null;$('msg').textContent='Looking for the six slots. Hold still.'};
 ov.onclick=e=>{if(!cal||!v.videoWidth)return;const r=ov.getBoundingClientRect();
  pts.push({x:(e.clientX-r.left)*v.videoWidth/r.width,y:(e.clientY-r.top)*v.videoHeight/r.height});
  if(pts.length<6)$('msg').textContent=`Now tap number ${pts.length+1}.`;else{S.notch=pts;cal=0;save();$('msg').textContent='Calibrated. Check that a yellow ring follows the square.'}};
@@ -59,7 +59,7 @@ function scan(t){if(t-lastScan<.3)return;lastScan=t;const k=Math.min(1,720/v.vid
  found.push(n.map(p=>({x:p.x/k,y:p.y/k})));if(found.length<5)return;
  const mid=a=>a.sort((x,y)=>x-y)[2];S.notch=n.map((_,i)=>({x:mid(found.map(f=>f[i].x)),y:mid(found.map(f=>f[i].y))}));
  found=[];auto=0;save();$('msg').textContent='Found all six slots. Check the lines sit on the numbers.';say('Slots found. Choose your prize.')}
-let auto=1;
+let auto=1,chosen=0,done=0;
 function corridor(){const n=S.notch,a=(n[0].x+n[2].x+n[4].x)/3,b=(n[1].x+n[3].x+n[5].x)/3,gap=(n[5].y-n[0].y)/5;
  return{x:(a+b)/2,half:Math.abs(b-a)*.3,top:n[0].y-gap*1.5,bot:n[5].y+gap*1.5}}
 function find(){const k=corridor(),x=Math.max(0,k.x-k.half),y=Math.max(0,k.top),W=Math.min(v.videoWidth-x,k.half*2),H=Math.min(v.videoHeight-y,k.bot-y);
@@ -83,7 +83,8 @@ function tick(){requestAnimationFrame(tick);if(!v.videoWidth)return;
  const ty=S.notch[S.slot-1].y,vy=speed(),dir=side(S.slot),left=Math.abs(vy)>15?(ty-box.y)/vy-S.lead:null;
  o.fillStyle='#4ade80';o.fillRect(0,ty-2,ov.width,4);
  const txt=left>0?`${dir} in ${left.toFixed(1)} s`:`Slot ${S.slot}: ${dir}`;o.font='bold 56px sans-serif';o.fillText(txt,20,70);
- if(!armed){if(!$('cue').className)cue(left>0?txt:`Slot ${S.slot}: tap Arm`);return}
+ if(!armed&&chosen&&Math.abs(vy)>15&&t-done>5)armed={slot:S.slot,step:4};
+ if(!armed){if(!$('cue').className)cue(left>0?txt:`Slot ${S.slot}: ${dir}`);return}
  if(!armed.fired){
   if(Math.abs(vy)<=15){cue('Waiting for the square to move');armed.step=4;return}
   const eta=(ty-box.y)/vy-S.lead;
@@ -101,12 +102,11 @@ function tick(){requestAnimationFrame(tick);if(!v.videoWidth)return;
    const late=(box.y-ty)/armed.vy,used=S.lead;
    if(Math.abs(late)<1)S.lead=Math.min(1.5,Math.max(0,S.lead+late*.5));
    S.trials.push({id:Date.now(),slot:armed.slot,button:dir,phase:armed.vy<0?'forward':'back',lead:used,speed:armed.vy,cueY:armed.pressY,stopY:box.y,targetY:ty,lateSeconds:late,won:null});
-   cue(Math.abs(late)<.05?'Stopped on target':`Stopped ${Math.abs(late).toFixed(2)} s ${late>0?'late':'early'}`);armed=null;save();ui();say(Math.abs(late)<.05?'Good timing':late>0?'A bit late. I will cue earlier.':'A bit early. I will cue later.')
-  }else if(t-armed.fired>4){cue('No stop seen');armed=null}
+   cue(Math.abs(late)<.05?'Stopped on target':`Stopped ${Math.abs(late).toFixed(2)} s ${late>0?'late':'early'}`);armed=null;done=t;save();ui();say(Math.abs(late)<.05?'Good timing':late>0?'A bit late. I will cue earlier.':'A bit early. I will cue later.')
+  }else if(t-armed.fired>4){cue('No stop seen');armed=null;done=t}
  }}
 $('cam').addEventListener('click',()=>{ac=ac||new AudioContext();say('Camera on')});
-$('arm').onclick=async()=>{ac=ac||new AudioContext();ac.resume();if(S.notch.length<6){cue('Calibrate first');return}
- armed={slot:S.slot,step:4};cue('Armed');say(`Slot ${S.slot}, ${side(S.slot)}`);try{lock=await navigator.wakeLock.request('screen')}catch(e){}};
+$('arm').onclick=async()=>{ac=ac||new AudioContext();ac.resume();armed={slot:S.slot,step:4};cue('Ready');say(`Slot ${S.slot}, ${side(S.slot)}`);try{lock=await navigator.wakeLock.request('screen')}catch(e){}};
 function mark(x){const t=S.trials.at(-1);if(t){t.won=x;save();ui()}}
 $('won').onclick=()=>mark(true);$('lost').onclick=()=>mark(false);
 $('early').onclick=()=>{S.lead=Math.min(1.5,S.lead+.05);save();ui()};
@@ -114,5 +114,5 @@ $('late').onclick=()=>{S.lead=Math.max(0,S.lead-.05);save();ui()};
 function dl(name,text){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text]));a.download=name;a.click()}
 $('json').onclick=()=>dl('boxbuster.json',JSON.stringify(S,null,1));
 $('csv').onclick=()=>{const k=Object.keys(S.trials[0]||{});dl('trials.csv',[k.join(),...S.trials.map(t=>k.map(n=>t[n]).join())].join('\n'))};
-ui();
+ui();cue('Tap your prize number');$('cam').onclick();
 </script></body></html>
