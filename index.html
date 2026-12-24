@@ -22,12 +22,12 @@ p{color:#a9c6cd;line-height:1.4}input[type=file]{display:none}
 <div class="g"><button id="early">Cue earlier</button><button id="late">Cue later</button><button id="csv">Export CSV</button><button id="json">Export JSON</button></div></details>
 <script>
 const $=i=>document.getElementById(i),v=$('v'),ov=$('ov'),o=ov.getContext('2d'),w=document.createElement('canvas'),c=w.getContext('2d',{willReadFrequently:true});
-let S={notch:[],lead:.2,slot:1,trials:[]};try{Object.assign(S,JSON.parse(localStorage.bb2||'{}'))}catch(e){}
-const save=()=>{try{localStorage.bb2=JSON.stringify(S)}catch(e){}};
+let S={notch:[],lead:.25,slot:1,trials:[]};try{Object.assign(S,JSON.parse(localStorage.bb3||'{}'))}catch(e){}
+const save=()=>{try{localStorage.bb3=JSON.stringify(S)}catch(e){}};
 let cal=0,pts=[],box=null,armed=null,ac,lock,looping;
 const side=n=>n%2?'LEFT':'RIGHT';
 const say=t=>{if(window.speechSynthesis){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(t))}};
-function beep(f,d=.08){if(!ac)return;const x=ac.createOscillator();x.frequency.value=f;x.connect(ac.destination);x.start();x.stop(ac.currentTime+d)}
+function beep(f,d=.08,wait=0){if(!ac)return;const x=ac.createOscillator(),at=ac.currentTime+wait;x.frequency.value=f;x.connect(ac.destination);x.start(at);x.stop(at+d)}
 const hits=()=>S.trials.filter(t=>t.slot==S.slot&&t.won!=null).slice(-5);
 const trusted=()=>hits().length==5&&hits().filter(t=>t.won).length>=3;
 function ui(){
@@ -53,7 +53,7 @@ function fit(d,W,H,p){
 let lock2=null,miss=0,lastScan=0;
 function scan(t){if(t-lastScan<(lock2?.15:1))return;lastScan=t;const k=Math.min(1,480/v.videoWidth);w.width=v.videoWidth*k|0;w.height=v.videoHeight*k|0;
  c.drawImage(v,0,0,w.width,w.height);const r=fit(c.getImageData(0,0,w.width,w.height).data,w.width,w.height,lock2);
- if(r.s<.55){if(++miss>6){lock2=null;S.notch=[];$('msg').textContent='Looking for the six slots.'}return}
+ if(r.s<.55){if(++miss>20){lock2=null;miss=0;$('msg').textContent='Lost sight of the slots. Looking again.'}return}
  if(!lock2)$('msg').textContent='Found all six slots.';lock2=r;miss=0;
  const next=[0,1,2,3,4,5].map(n=>({x:(r.cx+(n%2?.7:-.7)*r.h+r.m*(n-2.5)*r.h)/k,y:(r.y0+n*r.h)/k}));
  S.notch=next.map((p,i)=>{const o=S.notch[i];return o&&Math.abs(o.y-p.y)<r.h/k/2?{x:o.x*.8+p.x*.2,y:o.y*.8+p.y*.2}:p})}
@@ -62,15 +62,18 @@ function corridor(){const n=S.notch,a=(n[0].x+n[2].x+n[4].x)/3,b=(n[1].x+n[3].x+
  return{x:(a+b)/2,half:Math.abs(b-a)*.3,top:n[0].y-gap*1.5,bot:n[5].y+gap*1.5}}
 function find(){const k=corridor(),x=Math.max(0,k.x-k.half),y=Math.max(0,k.top),W=Math.min(v.videoWidth-x,k.half*2),H=Math.min(v.videoHeight-y,k.bot-y);
  if(W<4||H<4)return null;w.width=W/2|0;w.height=H/2|0;c.drawImage(v,x,y,W,H,0,0,w.width,w.height);
- const d=c.getImageData(0,0,w.width,w.height).data;let sx=0,sy=0,n=0;
- for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2];if(g>100&&g<215&&g-b>-8&&r>b*.4){const p=i/4;sx+=p%w.width;sy+=p/w.width|0;n++}}
- return n>25?{x:x+sx/n*W/w.width,y:y+sy/n*H/w.height}:null}
-let hist=[],speeds=[];
+ const d=c.getImageData(0,0,w.width,w.height).data;const px=[],py=[];
+ for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2];if(g>100&&g<215&&g-b>-8&&r>b*.4){const p=i/4;px.push(p%w.width);py.push(p/w.width|0)}}
+ if(px.length<20)return null;const med=a=>[...a].sort((i,j)=>i-j)[a.length>>1],mx=med(px),my=med(py),rad=(S.notch[1].y-S.notch[0].y)*.5*w.height/H;
+ let sx=0,sy=0,n=0;px.forEach((q,i)=>{if(Math.abs(q-mx)<rad&&Math.abs(py[i]-my)<rad){sx+=q;sy+=py[i];n++}});
+ return n>20?{x:x+sx/n*W/w.width,y:y+sy/n*H/w.height}:null}
+let seen=0,hist=[],speeds=[];
 function steady(v){if(Math.abs(v)<=15)return v;speeds.push(Math.abs(v));if(speeds.length>90)speeds.shift();return Math.sign(v)*[...speeds].sort((a,b)=>a-b)[speeds.length>>1]}
 function speed(){if(hist.length<3)return 0;const mt=hist.reduce((s,p)=>s+p.t,0)/hist.length,my=hist.reduce((s,p)=>s+p.y,0)/hist.length;
  let a=0,b=0;for(const p of hist){a+=(p.t-mt)*(p.y-my);b+=(p.t-mt)**2}return b?a/b:0}
 function cue(t,go){$('cue').textContent=t;$('cue').className=go?'go':''}
 function tick(){requestAnimationFrame(tick);if(!v.videoWidth)return;
+ if(v.currentTime&&v.currentTime===seen)return;seen=v.currentTime;
  if(ov.width!=v.videoWidth){ov.width=v.videoWidth;ov.height=v.videoHeight}
  o.clearRect(0,0,ov.width,ov.height);o.lineWidth=4;o.font='bold 28px sans-serif';
  (cal?pts:S.notch).forEach((p,i)=>{o.fillStyle=i+1==S.slot?'#4ade80':'#6ee7f2';o.fillRect(p.x-12,p.y-2,24,4);o.fillText(i+1,p.x-8,p.y-8)});
@@ -88,11 +91,11 @@ function tick(){requestAnimationFrame(tick);if(!v.videoWidth)return;
   if(Math.abs(vy)<=15){cue('Waiting for the square to move');armed.step=4;return}
   const eta=(ty-box.y)/vy-S.lead;
   if(eta<-.1){armed.step=4;cue('Passed, wait');return}
-  const step=eta<=0?0:Math.ceil(eta/.5);
+  const step=eta<=.12?0:Math.ceil(eta);
   if(step>3){armed.step=4;cue(txt);return}
   if(step>0){if(step<armed.step){if(armed.step>3)say('Get ready '+dir);armed.step=step;beep(600)}cue(txt);return}
   if(armed.step>3)return;
-  armed.fired=t;armed.vy=vy;armed.pressY=box.y;beep(1300,.25);navigator.vibrate?.(200);
+  armed.fired=t;armed.vy=vy;armed.pressY=box.y;beep(1300,.3,Math.max(0,eta));navigator.vibrate?.(200);
   cue(`${trusted()?'':'Test: '}${dir} now`,1)
  }else{
   armed.still=armed.still||[];armed.still.push({t,y:box.y-S.notch[0].y});armed.still=armed.still.filter(p=>t-p.t<.8);
