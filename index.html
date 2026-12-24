@@ -81,7 +81,7 @@ function tick(){requestAnimationFrame(tick);if(!v.videoWidth)return;
  if(cal||S.notch.length<6)return;box=find();
  if(!box){hist=[];if(armed&&!armed.fired)cue('Square lost');return}
  hist=hist.filter(p=>t-p.t<.6);hist.push({t,y:box.y-S.notch[0].y});
- o.strokeStyle='#fde047';o.beginPath();o.arc(box.x,box.y,30,0,7);o.stroke();
+ o.strokeStyle='#fde047';const sz=(S.notch[1].y-S.notch[0].y)*.85;o.strokeRect(box.x-sz/2,box.y-sz/2,sz,sz);
  const ty=S.notch[S.slot-1].y,vy=steady(speed()),dir=side(S.slot),left=Math.abs(vy)>15?(ty-box.y)/vy-S.lead:null;
  o.fillStyle='#4ade80';o.fillRect(0,ty-2,ov.width,4);
  const txt=left>0?`${dir} in ${left.toFixed(1)} s`:`Slot ${S.slot}: ${dir}`;o.font='bold 56px sans-serif';o.fillText(txt,20,70);
